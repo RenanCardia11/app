@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Z IMOB · Transcrever áudio</title>
+<style>
+:root{--bege:#F5F0E8;--carbono:#1E1E1E;--ouro:#C9A961}
+body{margin:0;background:var(--bege);color:var(--carbono);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:24px 16px}
+h1{font-size:20px;margin:0 0 4px}
+p{margin:6px 0}
+#estado{padding:10px 12px;border-left:3px solid var(--ouro);background:#fff;margin:14px 0}
+#saida{white-space:pre-wrap;background:#fff;padding:12px;min-height:60px}
+</style>
+</head>
+<body>
+<main>
+<h1>Transcrever áudio</h1>
+<p>Tudo roda neste computador: o áudio não sai daqui. Na primeira vez o programa de transcrição é baixado (cerca de 250 MB) e fica guardado no navegador.</p>
+<div id="estado">Carregando…</div>
+<p><input type="file" id="arq" accept="audio/*"></p>
+<div id="saida"></div>
+</main>
+<script type="module">
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2';
+env.allowLocalModels = false;
+const est = document.getElementById('estado'), out = document.getElementById('saida');
+const MODELO = 'onnx-community/whisper-small';
+let asr = null, carregando = null;
+function estado(t){ est.textContent = t; }
+async function prepara(){
+  if (asr) return asr;
+  if (!carregando) carregando = (async () => {
+    let dev = 'wasm';
+    try { if (navigator.gpu && await navigator.gpu.requestAdapter()) dev = 'webgpu'; } catch(e){}
+    estado('Baixando o programa de transcrição (' + dev + ')…');
+    asr = await pipeline('automatic-speech-recognition', MODELO, {
+      device: dev, dtype: dev === 'webgpu' ? 'fp32' : 'q8',
+      progress_callback: p => { if (p.status === 'progress' && p.total) estado('Baixando: ' + Math.round(p.loaded / p.total * 100) + '% de ' + (p.file || '')); }
+    });
+    estado('Pronto para transcrever.');
+    window.__pronto = true;
+    return asr;
+  })();
+  return carregando;
+}
+async function para16k(buf){
+  const ctx = new AudioContext();
+  const a = await ctx.decodeAudioData(buf.slice(0));
+  ctx.close();
+  const off = new OfflineAudioContext(1, Math.ceil(a.duration * 16000), 16000);
+  const src = off.createBufferSource(); src.buffer = a; src.connect(off.destination); src.start();
+  const r = await off.startRendering();
+  return r.getChannelData(0);
+}
+async function transcreve(buf){
+  const t0 = performance.now();
+  const f = await prepara();
+  const pcm = await para16k(buf);
+  const r = await f(pcm, { language: 'portuguese', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
+  return { texto: String(r.text || '').trim(), segundos: Math.round((performance.now() - t0) / 100) / 10, duracao: Math.round(pcm.length / 16000) };
+}
+window.zimobTranscreve = async (buf) => transcreve(buf);
+/* outra janela aberta por esta página (ou que abriu esta página) pode pedir uma transcrição */
+window.addEventListener('message', async (ev) => {
+  const d = ev.data || {};
+  if (d.tipo !== 'zimob-transcrever' || !(d.audio instanceof ArrayBuffer)) return;
+  try { const r = await transcreve(d.audio); ev.source && ev.source.postMessage({ tipo: 'zimob-transcrito', id: d.id, ...r }, '*'); }
+  catch (e) { ev.source && ev.source.postMessage({ tipo: 'zimob-transcrito', id: d.id, erro: String(e && e.message || e) }, '*'); }
+});
+document.getElementById('arq').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  out.textContent = 'Transcrevendo…';
+  try { const r = await transcreve(await f.arrayBuffer()); out.textContent = r.texto + '\n\n(' + r.duracao + ' s de áudio em ' + r.segundos + ' s)'; }
+  catch (err) { out.textContent = 'Não consegui transcrever: ' + err; }
+});
+prepara().catch(e => estado('Erro ao carregar: ' + e));
+</script>
+</body>
+</html>

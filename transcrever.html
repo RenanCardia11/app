@@ -17,7 +17,7 @@ p{margin:6px 0}
 <body>
 <main>
 <h1>Transcrever áudio</h1>
-<p>Tudo roda neste computador: o áudio não sai daqui. Na primeira vez o programa de transcrição é baixado (cerca de 250 MB) e fica guardado no navegador.</p>
+<p>Tudo roda neste computador: o áudio não sai daqui. Na primeira vez o programa de transcrição é baixado (cerca de 300 MB) e fica guardado no navegador.</p>
 <div id="estado">Carregando…</div>
 <p><input type="file" id="arq" accept="audio/*"></p>
 <div id="saida"></div>
@@ -36,7 +36,7 @@ async function prepara(){
     try { if (navigator.gpu && await navigator.gpu.requestAdapter()) dev = 'webgpu'; } catch(e){}
     estado('Baixando o programa de transcrição (' + dev + ')…');
     asr = await pipeline('automatic-speech-recognition', MODELO, {
-      device: dev, dtype: dev === 'webgpu' ? 'fp32' : 'q8',
+      device: dev, dtype: dev === 'webgpu' ? { encoder_model: 'fp16', decoder_model_merged: 'q4' } : 'q8',
       progress_callback: p => { if (p.status === 'progress' && p.total) estado('Baixando: ' + Math.round(p.loaded / p.total * 100) + '% de ' + (p.file || '')); }
     });
     estado('Pronto para transcrever.');
